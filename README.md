@@ -1,22 +1,24 @@
 # Stock Market Predictor
 
-Stock prediction project using `yfinance` + `scikit-learn`, with a CLI and an API.
+Forecasts the range a stock should close in next, using `yfinance` + `scikit-learn`, with a CLI and an API.
 
-Both call `forecast()` in `backend/forecast.py`, which downloads a ticker's prices, trains **one linear-regression model for that ticker** and forecasts the next close. Training is fast enough to run every time, so no models are saved.
+An earlier version predicted the price itself, but it did worse than guessing "no change" on all 104 stocks tested. How *much* a stock will move is easier to forecast than where it will go.
+
+Both the CLI and the API call `forecast()` in `backend/forecast.py`, which downloads a ticker's prices, trains **one linear-regression model for that ticker** and forecasts a 90% range. Training is fast enough to run every time, so no models are saved.
 
 ## Current Model Design
 
 - Model type: `LinearRegression` inside a `Pipeline(StandardScaler -> LinearRegression)`
-- Data source: `yfinance`, last 365 trading days
-- Forecast target: next-day close (`Close[t+1]`)
+- Data source: `yfinance`, last 10 years (at least 250 usable days, about a year)
+- Forecast target: how much the next day will move (the log of its variance)
 - Features:
-  - `Close`
-  - `Volume`
-  - `Moving_Average` (20-day rolling mean)
-  - `Volatility` (20-day rolling std)
-- Validation: `TimeSeriesSplit`, compared with always guessing "no change"
+  - `Variance_1`, `Variance_5`, `Variance_22`: how much the price moved over the last 1, 5 and 22 days
+  - `Vix`: how much movement the market expects
+  - `Earnings_Next`: whether the next day is the first to react to an earnings report
+- Range: wide enough to have covered 90% of past moves, given their predicted size
+- Validation: `TimeSeriesSplit`, compared with a simple range based on the last 20 days
 
-Run it after the market closes. During trading hours the newest day isn't finished, so its price and volume aren't final.
+A day that's still trading is left out, so during trading hours the range is for that day's close.
 
 ## Project Structure
 
@@ -54,13 +56,13 @@ python app.py     # API, with docs at http://localhost:8000/docs
 
 CLI menu:
 
-1. Predict stock price
+1. Predict price range
 2. Get popular stocks
 3. Exit
 
 API endpoints:
 
-- `POST /predict` with `{"ticker": "AAPL"}`: the forecast, its error and the last 90 closes
+- `POST /predict` with `{"ticker": "AAPL"}`: the range, how past ranges did and the last 90 closes
 - `GET /popular`: names and prices of ten popular stocks
 
 A `400` means the ticker can't be forecast. A `503` means Yahoo isn't responding.
@@ -76,12 +78,19 @@ pytest
 
 ## Performance Snapshot
 
-The error is the RMSE of the **next-day return**, on days the model hadn't seen. Measured with prices up to 2026-12-24.
+Measured on days the model hadn't seen, with prices up to 2026-12-24. The score is the interval score in percent: the range's width plus a penalty when the close lands outside it. **Lower is better.**
 
-| Ticker | Model | Guessing "no change" |
-|---|---:|---:|
-| `AAPL` | 1.622% | 1.509% |
-| `T.TO` | 2.061% | 1.790% |
-| **Average (104 US stocks)** | **2.407%** | **2.116%** |
+| Ticker | Range held (target 90%) | Score | Simple 20-day range |
+|---|---:|---:|---:|
+| `AAPL` | 90% | 7.82 | 8.64 |
+| `T.TO` | 85% | 5.49 | 5.57 |
+| **Average (104 US stocks)** | **89.5%** | **8.72** | **9.58** |
 
-The model did worse than guessing that tomorrow's close equals today's on all 104 stocks in `ticker_universe.tsv`. Treat its forecast as a baseline to improve on, not as a reason to trade.
+The model scored better than the simple range on 103 of the 104 stocks in `ticker_universe.tsv`.
+
+Known weak spots:
+
+- **Earnings days:** the range held on 85% of them. The simple range held on 46%.
+- **Some tickers:** the range held as little as 84% of the time on a single stock. The CLI and the API show the figure for each ticker.
+- **Missing earnings dates:** if Yahoo returns none for a stock, the range can be too narrow around reports, so the CLI and the API show a warning. A running API keeps the first dates it saw until it restarts.
+- **Earnings dates that move:** the tests use Yahoo's final dates, so live results will be a bit worse when a company changes its date late.

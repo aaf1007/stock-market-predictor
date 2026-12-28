@@ -44,7 +44,7 @@ def main():
 
     while True:
         print(style("======================", C.BLUE))
-        print(style("1. Predict Stock Price", C.GREEN))
+        print(style("1. Predict Price Range", C.GREEN))
         print(style("2. Get Popular Stocks", C.GREEN))
         print(style("3. Exit", C.GREEN))
         print(style("======================", C.BLUE))
@@ -59,22 +59,19 @@ def main():
                     print(style(str(err), C.RED))
                     continue
 
+                decimals = 2 if result.last_close >= 10 else 4
                 print(
-                    style(f"Last Close: {result.last_close:.2f}", C.CYAN)
+                    style(f"Last Close: {result.last_close:.{decimals}f} ({result.last_close_date})", C.CYAN)
                     + " | "
-                    + style(f"Predicted Price: {result.predicted_price:.2f}", C.CYAN)
+                    + style(f"Next Close: {result.low:.{decimals}f} to {result.high:.{decimals}f}", C.GREEN)
                     + " | "
-                    + style(f"Change: ${result.change:.2f}", C.YELLOW)
+                    + style(f"Past ranges held: {result.range_held:.0%} (target 90%)", C.YELLOW)
                     + " | "
-                    + style(f"Return: {result.return_pct:.2f}%", C.GREEN)
-                    + " | "
-                    + style(f"Model MSE: {result.mse:.5f}", C.BLUE)
-                    + " | "
-                    + style(f"Model RMSE: {result.rmse*100:.3f}%", C.MAGENTA)
-                    + " | "
-                    + style(f"No-change RMSE: {result.no_change_rmse*100:.3f}%", C.MAGENTA)
+                    + style(f"Range score: {result.range_score:.2f}, simple 20-day range: {result.simple_range_score:.2f} (lower is better)", C.MAGENTA)
                     + "\n"
                 )
+                if result.warning:
+                    print(style(result.warning, C.RED))
 
             case "2":
                 get_popular_stocks()
