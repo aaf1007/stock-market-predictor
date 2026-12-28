@@ -11,6 +11,7 @@ from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 import main
 from app import app
+from forecast import build_days
 
 api = TestClient(app)
 
@@ -152,6 +153,15 @@ def test_a_day_still_trading_is_left_out(yahoo, monkeypatch, hours_left, last_cl
     monkeypatch.setattr(pd.Timestamp, "now", lambda tz=None: now.tz_convert(tz), raising=False)
 
     assert predict("AAPL").json()["last_close_date"] == last_close_date
+
+
+@pytest.mark.parametrize(("timezone", "vix_day"), [("America/New_York", -1), ("Asia/Tokyo", -2)])
+def test_uses_only_a_vix_that_was_known_at_the_close(timezone, vix_day):
+    vix = fake_prices(100)["Close"]
+    prices = fake_prices(100).tz_localize(None).tz_localize(timezone)
+    details = {"currentTradingPeriod": {"regular": {"end": prices.index[-1] + timedelta(hours=16)}}}
+
+    assert build_days(prices, details, None, vix)["Vix"].iloc[-1] == pytest.approx(np.log(vix.iloc[vix_day]))
 
 
 def test_a_price_that_never_moves(yahoo):

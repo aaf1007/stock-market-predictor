@@ -84,7 +84,7 @@ Measured on days the model hadn't seen, with prices up to 2026-12-24. The score 
 |---|---:|---:|---:|
 | `AAPL` | 90% | 7.82 | 8.64 |
 | `T.TO` | 85% | 5.49 | 5.57 |
-| **Average (104 US stocks)** | **90%** | **8.72** | **9.58** |
+| **Average (104 US stocks)** | **89.5%** | **8.72** | **9.58** |
 
 The model scored better than the simple range on 103 of the 104 stocks in `ticker_universe.tsv`.
 
