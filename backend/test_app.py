@@ -1,4 +1,5 @@
-"""Test the CLI and the API with fake prices instead of Yahoo's."""
+"""Test the CLI, the API and the daily job with fake prices instead of Yahoo's."""
+import csv
 from datetime import timedelta
 from json import JSONDecodeError
 
@@ -9,6 +10,7 @@ import yfinance as yf
 from fastapi.testclient import TestClient
 from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
+import daily
 import main
 from app import app
 from forecast import build_days
@@ -68,7 +70,8 @@ def yahoo(monkeypatch):
 
         @property
         def history_metadata(self):
-            return {"instrumentType": "EQUITY", "currentTradingPeriod": {"regular": {"end": fake.session_end}}}
+            session = {"start": fake.session_end - timedelta(hours=6.5), "end": fake.session_end}
+            return {"instrumentType": "EQUITY", "currentTradingPeriod": {"regular": session}}
 
         def get_earnings_dates(self, limit):
             times = answer(fake.earnings.get(self.ticker))
@@ -216,3 +219,120 @@ def test_popular_fails_when_every_stock_fails(yahoo):
     yahoo.prices.update({ticker: YFRateLimitError() for ticker in main.POPULAR_STOCKS})
 
     assert api.get("/popular").status_code == 503
+
+
+@pytest.fixture
+def track_record(yahoo, tmp_path):
+    """An empty track record, and earnings dates so that forecasts get saved."""
+    yahoo.earnings["AAPL"] = [LAST_DAY - timedelta(days=60)]
+    path = tmp_path / "forecasts.csv"
+    path.write_text(",".join(daily.COLUMNS) + "\n")
+    return path
+
+
+def read_rows(path) -> list[dict]:
+    with path.open(newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def close_next_day(yahoo, days: int = 1):
+    """Move Yahoo on by this many trading days. The earlier days stay the same."""
+    last_day = LAST_DAY + pd.offsets.BDay(days)
+    yahoo.prices["AAPL"] = fake_prices(1000 + days, last_day=last_day)
+    yahoo.session_end = last_day + timedelta(hours=16)
+
+
+def test_daily_job_saves_the_range_the_api_gives(track_record):
+    failures = daily.update(track_record, ["AAPL"])
+    (row,) = read_rows(track_record)
+    result = predict("AAPL").json()
+
+    assert failures == []
+    assert (row["date"], row["ticker"], row["held"], row["score"]) == ("2026-12-22", "AAPL", "", "")
+    assert float(row["width"]) == pytest.approx(np.log(result["high"] / result["last_close"]), abs=1e-5)
+
+
+def test_daily_job_changes_nothing_when_run_again(track_record):
+    daily.update(track_record, ["AAPL"])
+    before = track_record.read_bytes()
+
+    assert daily.update(track_record, ["AAPL"]) == []
+    assert track_record.read_bytes() == before
+
+
+@pytest.mark.parametrize("days_later", [pytest.param(1, id="next day"), pytest.param(3, id="after missed runs")])
+def test_daily_job_scores_the_day_after_the_forecast(yahoo, track_record, monkeypatch, days_later):
+    daily.update(track_record, ["AAPL"])
+    (saved,) = read_rows(track_record)
+    close_next_day(yahoo, days_later)
+    now = yahoo.session_end + timedelta(hours=1)
+    monkeypatch.setattr(pd.Timestamp, "now", lambda tz=None: now.tz_convert(tz), raising=False)
+    daily.update(track_record, ["AAPL"])
+    scored, newest = read_rows(track_record)
+
+    closes = yahoo.prices["AAPL"]["Close"]
+    move, width = abs(np.log(closes.iloc[1000] / closes.iloc[999])), float(saved["width"])
+    assert {column: scored[column] for column in daily.FORECAST_COLUMNS} == {
+        column: saved[column] for column in daily.FORECAST_COLUMNS
+    }
+    assert scored["held"] == str(int(move <= width))
+    assert float(scored["score"]) == pytest.approx(100 * (2 * width + 20 * max(move - width, 0)), abs=1e-3)
+    assert newest["held"] == ""
+
+
+def test_a_split_does_not_change_the_score(yahoo, track_record, monkeypatch):
+    daily.update(track_record, ["AAPL"])
+    before_split = track_record.read_bytes()
+    close_next_day(yahoo)
+    now = yahoo.session_end + timedelta(hours=1)
+    monkeypatch.setattr(pd.Timestamp, "now", lambda tz=None: now.tz_convert(tz), raising=False)
+    daily.update(track_record, ["AAPL"])
+    without_split = read_rows(track_record)[0]
+
+    track_record.write_bytes(before_split)
+    yahoo.prices["AAPL"] /= 10  # Yahoo restates every earlier price
+    daily.update(track_record, ["AAPL"])
+
+    assert read_rows(track_record)[0] == without_split
+
+
+@pytest.mark.parametrize(
+    ("hours_after_close", "saves"),
+    [
+        pytest.param(-7, True, id="before the open"),
+        pytest.param(-1, False, id="while trading"),
+        pytest.param(1, False, id="closed but Yahoo is late"),
+    ],
+)
+def test_daily_job_never_forecasts_a_day_that_has_started(yahoo, track_record, monkeypatch, hours_after_close, saves):
+    yahoo.session_end = LAST_DAY + timedelta(days=1, hours=16)
+    now = yahoo.session_end + timedelta(hours=hours_after_close)
+    monkeypatch.setattr(pd.Timestamp, "now", lambda tz=None: now.tz_convert(tz), raising=False)
+    failures = daily.update(track_record, ["AAPL"])
+
+    assert (len(read_rows(track_record)), len(failures)) == ((1, 0) if saves else (0, 1))
+
+
+def test_one_failing_stock_does_not_stop_the_others(yahoo, track_record):
+    yahoo.prices["NO_DATES"] = fake_prices(1000)
+    yahoo.prices["SURPRISE"] = RuntimeError("something new")
+    failures = daily.update(track_record, ["UNKNOWN", "NO_DATES", "SURPRISE", "AAPL"])
+
+    assert [failure.split(":")[0] for failure in failures] == ["UNKNOWN", "NO_DATES", "SURPRISE"]
+    assert [row["ticker"] for row in read_rows(track_record)] == ["AAPL"]
+
+
+@pytest.mark.parametrize(("failed", "exit_code"), [(daily.MAX_FAILURES, 0), (daily.MAX_FAILURES + 1, 1)])
+def test_daily_job_fails_when_many_stocks_do(track_record, monkeypatch, failed, exit_code):
+    monkeypatch.setattr(daily, "read_tickers", lambda: ["AAPL", *["UNKNOWN"] * failed])
+    monkeypatch.setattr("sys.argv", ["daily.py", str(track_record)])
+
+    assert daily.main() == exit_code
+    assert len(read_rows(track_record)) == 1
+
+
+def test_daily_job_covers_the_us_stocks():
+    tickers = daily.read_tickers()
+
+    assert len(tickers) == len(set(tickers)) == 104
+    assert {"AAPL", "BRK-B"} < set(tickers)

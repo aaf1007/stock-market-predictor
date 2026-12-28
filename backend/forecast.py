@@ -128,6 +128,11 @@ def predict_width(past: pd.DataFrame, days: pd.DataFrame) -> np.ndarray:
     return fit_multiplier(past_size, past["Next_Move"]) * np.exp(model.predict(days[FEATURES]) / 2)
 
 
+def predict_simple_width(past: pd.DataFrame, days: pd.DataFrame) -> pd.Series:
+    """The range to beat, based only on how much the last 20 days moved."""
+    return fit_multiplier(past["Simple_Size"], past["Next_Move"]) * days["Simple_Size"]
+
+
 def range_scores(moves: pd.Series, width: np.ndarray) -> pd.Series:
     """Interval score in percent, lower is better: the range's width plus a penalty for moves outside it."""
     outside = (moves.abs() - width).clip(lower=0)
@@ -150,10 +155,9 @@ def forecast(ticker: str) -> PredictResponse:
     for train_idx, test_idx in TimeSeriesSplit().split(past):
         train, test = past.iloc[train_idx], past.iloc[test_idx]
         width = predict_width(train, test)
-        simple_width = fit_multiplier(train["Simple_Size"], train["Next_Move"]) * test["Simple_Size"]
         held.extend(test["Next_Move"].abs() <= width)
         scores.extend(range_scores(test["Next_Move"], width))
-        simple_scores.extend(range_scores(test["Next_Move"], simple_width))
+        simple_scores.extend(range_scores(test["Next_Move"], predict_simple_width(train, test)))
 
     # yfinance also returns no dates when the earnings page is broken, so say it instead of failing
     warning = None

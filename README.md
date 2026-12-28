@@ -29,11 +29,34 @@ backend/
   routes.py                             # API endpoints
   schemas.py                            # API request and response fields
   forecast.py                           # Download, train, validate, forecast
+  daily.py                              # Daily job that keeps the track record
   test_app.py                           # Tests with fake prices, no network needed
   requirements.txt
   requirements-dev.txt                  # Adds the test tools
-  model/train/ticker_universe.tsv       # Ticker list, not used yet
+  model/train/ticker_universe.tsv       # Ticker list, the daily job uses its US stocks
 frontend/                               # Next.js starter page, not connected to the API yet
+.github/workflows/daily.yml             # Runs the daily job on GitHub
+```
+
+## Live Track Record
+
+After each US close, a GitHub Action runs `daily.py` on 104 US stocks. It scores the earlier forecasts whose next close is now known, then saves a new one for the next close. The results are in `forecasts.csv` on the [`track-record`](https://github.com/aaf1007/stock-market-predictor/blob/track-record/forecasts.csv) branch:
+
+| Column | Meaning |
+|---|---|
+| `date`, `ticker` | The last close the forecast is based on |
+| `width`, `simple_width` | How far the model's range and the simple 20-day range reach from that close, as a log move (0.02 is about 2%) |
+| `earnings_next` | `1` if the next day is the first to react to an earnings report |
+| `held` | `1` if the next close landed inside the model's range |
+| `score`, `simple_score` | Interval scores in percent, lower is better |
+
+Forecasts are never changed after they're saved, and the job won't save one once the next trading day has started. The commit times show when each one was made. Stocks without earnings dates are skipped that day.
+
+To run it on your own file, from `backend/`:
+
+```bash
+echo date,ticker,width,simple_width,earnings_next,held,score,simple_score > forecasts.csv
+python daily.py forecasts.csv
 ```
 
 ## Setup
