@@ -12,17 +12,14 @@ class HistoryPoint(BaseModel):
 
 class PredictResponse(BaseModel):
     ticker: str
+    last_close: float
     predicted_price: float
     change: float
     return_pct: float
     mse: float
     rmse: float
+    no_change_rmse: float
     history: list[HistoryPoint]
-
-
-class StatusResponse(BaseModel):
-    ticker: str
-    status: str  # "ready", "training", or "not_found"
 
 
 class PopularStock(BaseModel):

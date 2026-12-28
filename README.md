@@ -1,36 +1,37 @@
 # Stock Market Predictor
 
-CLI-based stock prediction project using `yfinance` + `scikit-learn`.
+Stock prediction project using `yfinance` + `scikit-learn`, with a CLI and an API.
 
-The current backend architecture trains and stores **one linear-regression model per ticker** using `backend/model/train/linear_regression_factory.py`. Models are cached as `.joblib` files and loaded on demand by `backend/main.py`.
+Both call `forecast()` in `backend/forecast.py`, which downloads a ticker's prices, trains **one linear-regression model for that ticker** and forecasts the next close. Training is fast enough to run every time, so no models are saved.
 
 ## Current Model Design
 
 - Model type: `LinearRegression` inside a `Pipeline(StandardScaler -> LinearRegression)`
-- Data source: `yfinance`
+- Data source: `yfinance`, last 365 trading days
 - Forecast target: next-day close (`Close[t+1]`)
 - Features:
   - `Close`
   - `Volume`
   - `Moving_Average` (20-day rolling mean)
   - `Volatility` (20-day rolling std)
-- Validation: `TimeSeriesSplit`
-- Stored artifact per ticker: `backend/model/<TICKER>.joblib`
+- Validation: `TimeSeriesSplit`, compared with always guessing "no change"
+
+Run it after the market closes. During trading hours the newest day isn't finished, so its price and volume aren't final.
 
 ## Project Structure
 
 ```text
 backend/
   main.py                               # CLI app
+  app.py                                # API app
+  routes.py                             # API endpoints
+  schemas.py                            # API request and response fields
+  forecast.py                           # Download, train, validate, forecast
+  test_app.py                           # Tests with fake prices, no network needed
   requirements.txt
-  model/
-    AAPL.joblib                         # Example trained model artifact
-    T.TO.joblib                         # Example trained model artifact
-    train/
-      linear_regression_factory.py      # Per-ticker training + persistence
-      linear_regression_pred.py         # Older/general training script
-      ticker_universe.tsv
-      stock_info.json
+  requirements-dev.txt                  # Adds the test tools
+  model/train/ticker_universe.tsv       # Ticker list, not used yet
+frontend/                               # Next.js starter page, not connected to the API yet
 ```
 
 ## Setup
@@ -47,7 +48,8 @@ pip install -r requirements.txt
 From `backend/`:
 
 ```bash
-python main.py
+python main.py    # CLI
+python app.py     # API, with docs at http://localhost:8000/docs
 ```
 
 CLI menu:
@@ -56,16 +58,30 @@ CLI menu:
 2. Get popular stocks
 3. Exit
 
-If a ticker model does not exist yet, the app trains it first via the factory and then saves it under `backend/model/`.
+API endpoints:
+
+- `POST /predict` with `{"ticker": "AAPL"}`: the forecast, its error and the last 90 closes
+- `GET /popular`: names and prices of ten popular stocks
+
+A `400` means the ticker can't be forecast. A `503` means Yahoo isn't responding.
+
+## Test
+
+From `backend/`:
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
 
 ## Performance Snapshot
 
-Metrics below are read from current saved artifacts in this repo (`backend/model/*.joblib`).  
-Metric definition in the factory is based on **next-day return error** computed from predicted vs actual close.
+The error is the RMSE of the **next-day return**, on days the model hadn't seen. Measured with prices up to 2026-12-24.
 
-| Ticker | MSE | RMSE | RMSE (%) |
-|---|---:|---:|---:|
-| `AAPL` | 0.0005352936 | 0.0209927145 | 2.099% |
-| `T.TO` | 0.0001424114 | 0.0117423143 | 1.174% |
-| **Average (2 models)** | **0.0003388525** | **0.0163675144** | **1.637%** |
+| Ticker | Model | Guessing "no change" |
+|---|---:|---:|
+| `AAPL` | 1.622% | 1.509% |
+| `T.TO` | 2.061% | 1.790% |
+| **Average (104 US stocks)** | **2.407%** | **2.116%** |
 
+The model did worse than guessing that tomorrow's close equals today's on all 104 stocks in `ticker_universe.tsv`. Treat its forecast as a baseline to improve on, not as a reason to trade.
