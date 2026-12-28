@@ -13,12 +13,12 @@ class HistoryPoint(BaseModel):
 class PredictResponse(BaseModel):
     ticker: str
     last_close: float
-    predicted_price: float
-    change: float
-    return_pct: float
-    mse: float
-    rmse: float
-    no_change_rmse: float
+    last_close_date: str
+    low: float
+    high: float
+    range_held: float
+    range_score: float
+    simple_range_score: float
     history: list[HistoryPoint]
 
 
