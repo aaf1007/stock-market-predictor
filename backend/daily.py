@@ -59,6 +59,8 @@ def update_ticker(ticker: str, saved: list[dict]) -> list[dict]:
         raise ForecastNotSavedError(f"the day after {newest_day.date()} has already started")
     if earnings is None:
         raise ForecastNotSavedError("no earnings dates, so the range could be too narrow")
+    if vix.index[-1].tz_localize(None).normalize() < newest_day:
+        raise ForecastNotSavedError(f"the VIX for {newest_day.date()} isn't out yet")
 
     forecast = {
         "date": str(newest_day.date()),

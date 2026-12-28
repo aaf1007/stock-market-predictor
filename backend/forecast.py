@@ -7,6 +7,19 @@ from urllib.parse import quote
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar,
+    GoodFriday,
+    Holiday,
+    USLaborDay,
+    USMartinLutherKingJr,
+    USMemorialDay,
+    USPresidentsDay,
+    USThanksgivingDay,
+    nearest_workday,
+    sunday_to_monday,
+)
+from pandas.tseries.offsets import CustomBusinessDay
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
@@ -27,6 +40,23 @@ YAHOO_ERRORS = (YFRateLimitError, YFDataException, OSError, JSONDecodeError, Loo
 yf.config.debug.hide_exceptions = False
 # It also logs "may be delisted" for companies without earnings dates
 logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+
+
+class NyseHolidays(AbstractHolidayCalendar):
+    """Days the US stock market is closed. pandas only has the federal holidays, which differ."""
+
+    rules = [
+        Holiday("New Year's Day", month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr,
+        USPresidentsDay,
+        GoodFriday,
+        USMemorialDay,
+        Holiday("Juneteenth", month=6, day=19, observance=nearest_workday),
+        Holiday("Independence Day", month=7, day=4, observance=nearest_workday),
+        USLaborDay,
+        USThanksgivingDay,
+        Holiday("Christmas Day", month=12, day=25, observance=nearest_workday),
+    ]
 
 
 class TickerError(Exception):
@@ -103,9 +133,11 @@ def build_days(prices: pd.DataFrame, details: dict, earnings: pd.DataFrame | Non
         vix = vix.set_axis(vix.index + timedelta(days=1))
     days["Vix"] = np.log(vix.reindex(days.index, method="ffill"))
 
-    # shortcut: the next weekday can be a holiday, use an exchange calendar if that ever matters
+    # shortcut: only US holidays are known, add other exchanges' calendars if their stocks join the daily job
     newest_day = days.index[-1]
     next_day = session_day if session_day > newest_day else newest_day + pd.offsets.BDay()
+    if str(timezone) == "America/New_York":
+        next_day = CustomBusinessDay(calendar=NyseHolidays()).rollforward(next_day)
     days["Earnings_Next"] = 0.0
     if earnings is not None:
         report_times = earnings.index.tz_convert(timezone).tz_localize(None)

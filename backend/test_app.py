@@ -13,7 +13,7 @@ from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 import daily
 import main
 from app import app
-from forecast import build_days
+from forecast import NyseHolidays, build_days
 
 api = TestClient(app)
 
@@ -150,6 +150,38 @@ def test_range_widens_only_when_the_next_day_reacts_to_earnings(yahoo, next_repo
     assert (result["high"] / result["last_close"] - 1 > 0.05) == should_widen
 
 
+@pytest.mark.parametrize(
+    ("session_day", "report", "marked"),
+    [
+        pytest.param("2027-01-15", "2027-01-19 07:00", 1, id="before the reopening"),
+        pytest.param("2027-01-18", "2027-01-19 07:00", 1, id="Yahoo lists the holiday as a session"),
+        pytest.param("2027-01-15", "2027-01-19 16:05", 0, id="after the reopening"),
+    ],
+)
+def test_earnings_after_a_market_holiday(monkeypatch, session_day, report, marked):
+    friday = pd.Timestamp("2027-01-15", tz=NEW_YORK)  # Monday the 18th is Martin Luther King Jr. Day
+    friday_evening = friday + timedelta(hours=17.5)
+    monkeypatch.setattr(pd.Timestamp, "now", lambda tz=None: friday_evening.tz_convert(tz), raising=False)
+    prices = fake_prices(100, last_day=friday)
+    session_end = pd.Timestamp(session_day, tz=NEW_YORK) + timedelta(hours=16)
+    earnings = pd.DataFrame(index=pd.DatetimeIndex([pd.Timestamp(report, tz=NEW_YORK)]))
+    days = build_days(prices, {"currentTradingPeriod": {"regular": {"end": session_end}}}, earnings, prices["Close"])
+
+    assert (days.index[-1], days["Earnings_Next"].iloc[-1]) == (friday.tz_localize(None), marked)
+
+
+def test_nyse_holidays():
+    """The weekday closures in 2027 and 2028. New Year's Day 2028 is a Saturday and isn't moved."""
+    holidays = NyseHolidays().holidays("2027-01-01", "2028-12-31")
+
+    assert [str(day.date()) for day in holidays if day.weekday() < 5] == [
+        "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+        "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+        "2028-01-17", "2028-02-21", "2028-04-14", "2028-05-29", "2028-06-19",
+        "2028-07-04", "2028-09-04", "2028-11-23", "2028-12-25",
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize(("hours_left", "last_close_date"), [(1, "2026-12-21"), (-1, "2026-12-22")])
 def test_a_day_still_trading_is_left_out(yahoo, monkeypatch, hours_left, last_close_date):
     now = LAST_DAY + timedelta(hours=16 - hours_left)
@@ -239,6 +271,7 @@ def close_next_day(yahoo, days: int = 1):
     """Move Yahoo on by this many trading days. The earlier days stay the same."""
     last_day = LAST_DAY + pd.offsets.BDay(days)
     yahoo.prices["AAPL"] = fake_prices(1000 + days, last_day=last_day)
+    yahoo.prices["^VIX"] = fake_prices(1000 + days, last_day=last_day)
     yahoo.session_end = last_day + timedelta(hours=16)
 
 
@@ -311,6 +344,13 @@ def test_daily_job_never_forecasts_a_day_that_has_started(yahoo, track_record, m
     failures = daily.update(track_record, ["AAPL"])
 
     assert (len(read_rows(track_record)), len(failures)) == ((1, 0) if saves else (0, 1))
+
+
+def test_daily_job_waits_for_a_late_vix(yahoo, track_record):
+    yahoo.prices["^VIX"] = yahoo.prices["^VIX"].iloc[:-1]
+
+    assert len(daily.update(track_record, ["AAPL"])) == 1
+    assert read_rows(track_record) == []
 
 
 def test_one_failing_stock_does_not_stop_the_others(yahoo, track_record):

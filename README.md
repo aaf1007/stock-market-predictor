@@ -50,7 +50,7 @@ After each US close, a GitHub Action runs `daily.py` on 104 US stocks. It scores
 | `held` | `1` if the next close landed inside the model's range |
 | `score`, `simple_score` | Interval scores in percent, lower is better |
 
-Forecasts are never changed after they're saved, and the job won't save one once the next trading day has started. The commit times show when each one was made. Stocks without earnings dates are skipped that day.
+Forecasts are never changed after they're saved, and the job won't save one once the next trading day has started. The commit times show when each one was made. A stock is skipped that day if its earnings dates or the day's VIX are missing.
 
 To run it on your own file, from `backend/`:
 
