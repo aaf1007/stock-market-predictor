@@ -70,6 +70,8 @@ def main():
                     + style(f"Range score: {result.range_score:.2f}, simple 20-day range: {result.simple_range_score:.2f} (lower is better)", C.MAGENTA)
                     + "\n"
                 )
+                if result.warning:
+                    print(style(result.warning, C.RED))
 
             case "2":
                 get_popular_stocks()

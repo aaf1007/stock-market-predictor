@@ -19,6 +19,7 @@ class PredictResponse(BaseModel):
     range_held: float
     range_score: float
     simple_range_score: float
+    warning: str | None
     history: list[HistoryPoint]
 
 

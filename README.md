@@ -92,4 +92,5 @@ Known weak spots:
 
 - **Earnings days:** the range held on 85% of them. The simple range held on 46%.
 - **Some tickers:** the range held as little as 84% of the time on a single stock. The CLI and the API show the figure for each ticker.
+- **Missing earnings dates:** if Yahoo returns none for a stock, the range can be too narrow around reports, so the CLI and the API show a warning. A running API keeps the first dates it saw until it restarts.
 - **Earnings dates that move:** the tests use Yahoo's final dates, so live results will be a bit worse when a company changes its date late.

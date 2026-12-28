@@ -164,6 +164,14 @@ def test_uses_only_a_vix_that_was_known_at_the_close(timezone, vix_day):
     assert build_days(prices, details, None, vix)["Vix"].iloc[-1] == pytest.approx(np.log(vix.iloc[vix_day]))
 
 
+@pytest.mark.parametrize(("report_times", "warns"), [(None, True), ([LAST_DAY], False)])
+def test_warns_when_a_stock_has_no_earnings_dates(yahoo, run_cli, report_times, warns):
+    yahoo.earnings["AAPL"] = report_times
+
+    assert (predict("AAPL").json()["warning"] is not None) == warns
+    assert ("No earnings dates found" in run_cli("1", "AAPL")) == warns
+
+
 def test_a_price_that_never_moves(yahoo):
     yahoo.prices["CASH"] = fake_prices(1000, 0.0)
     result = predict("CASH").json()

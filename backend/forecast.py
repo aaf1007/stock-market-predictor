@@ -52,6 +52,7 @@ def download(ticker: str) -> tuple[pd.DataFrame, dict, pd.DataFrame | None, pd.S
     except (YFTickerMissingError, ValueError) as err:  # ValueError: empty or malformed ticker
         raise TickerError(f"No price data for '{ticker}'") from err
 
+    # shortcut: yfinance keeps the first earnings reply until the app restarts, clear its cache if the API runs for weeks
     try:
         earnings = stock.get_earnings_dates(limit=60) if details["instrumentType"] == "EQUITY" else None
         vix = yf.Ticker("^VIX").history(period="10y")["Close"]
@@ -154,6 +155,11 @@ def forecast(ticker: str) -> PredictResponse:
         scores.extend(range_scores(test["Next_Move"], width))
         simple_scores.extend(range_scores(test["Next_Move"], simple_width))
 
+    # yfinance also returns no dates when the earnings page is broken, so say it instead of failing
+    warning = None
+    if details["instrumentType"] == "EQUITY" and earnings is None:
+        warning = "No earnings dates found, so the range may be too narrow around earnings reports."
+
     last_close = float(newest["Close"].iloc[0])
     width = float(predict_width(past, newest)[0])
     return PredictResponse(
@@ -165,6 +171,7 @@ def forecast(ticker: str) -> PredictResponse:
         range_held=np.mean(held),
         range_score=np.mean(scores),
         simple_range_score=np.mean(simple_scores),
+        warning=warning,
         history=[
             HistoryPoint(date=str(day.date()), close=round(float(close), 4))
             for day, close in days["Close"].tail(90).items()
